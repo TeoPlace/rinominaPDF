@@ -68,7 +68,7 @@ export class ElaborazioneService {
   }
 
   private emptyProgress(): Progress {
-    return { done: 0, total: 0, ok: 0, unread: 0, errors: 0, workers: [], cpu: 0, memoryUsedMb: 0, memoryTotalMb: 0, threads: 1, aborting: false };
+    return { done: 0, total: 0, ok: 0, unread: 0, anomalies: 0, errors: 0, workers: [], cpu: 0, memoryUsedMb: 0, memoryTotalMb: 0, threads: 1, aborting: false };
   }
 
   /** Righe del registro dall'ora in poi: i lavoratori accodano, l'interfaccia le riceve a blocchi. */
@@ -119,7 +119,7 @@ export class ElaborazioneService {
       if (this.flusher) clearInterval(this.flusher);
       this.flusher = null;
       // la fine si registra qui, subito: chiudere il programma subito dopo non deve lasciare la voce «in corso»
-      const done = fine(e, r.ok, r.unread, r.errors, r.aborted, now());
+      const done = fine(e, r.ok, r.unread, r.errors, r.aborted, now(), r.anomalies);
       this.history = this.history.map((h) => (h === e ? done : h));
       this.d.store.salva(this.history);
       this.flush();

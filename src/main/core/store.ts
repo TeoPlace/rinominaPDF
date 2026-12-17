@@ -25,9 +25,9 @@ export class StoricoStore {
       return raw.map((r): Elaborazione => {
         const e: Elaborazione = {
           iniziataIl: num(r.iniziataIl), finitaIl: num(r.finitaIl), input: str(r.input), output: str(r.output), esito: str(r.esito), istat: str(r.istat),
-          anno: str(r.anno), pacco: str(r.pacco), rinominati: num(r.rinominati), nonLetti: num(r.nonLetti), errori: num(r.errori), interrotta: r.interrotta === true
+          anno: str(r.anno), pacco: str(r.pacco), rinominati: num(r.rinominati), nonLetti: num(r.nonLetti), errori: num(r.errori), interrotta: r.interrotta === true, anomalie: num(r.anomalie)
         };
-        return e.finitaIl !== 0 ? e : fine(e, e.rinominati, e.nonLetti, e.errori, true, e.iniziataIl);
+        return e.finitaIl !== 0 ? e : fine(e, e.rinominati, e.nonLetti, e.errori, true, e.iniziataIl, e.anomalie);
       });
     } catch {
       return [];

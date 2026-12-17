@@ -1,9 +1,13 @@
 import fs from 'node:fs';
-import { RENDER_DPI, addClean, selectRight } from '../../shared/rules';
+import { RENDER_DPI, addClean, isBack, selectRight } from '../../shared/rules';
 import { ReadError, type NativeReader } from './native';
 
 export interface Lettura {
+  /** tutti i codici puliti, nell'ordine in cui sono stati letti (il `-BACK` e' tolto, come sempre) */
   barcodes: string[];
+  /** quelli letti senza `-BACK` e quelli del retro (`-BACK`): servono per decidere fra nome e anomalia */
+  fronte?: string[];
+  retro?: string[];
   lettore: string;
   /** righe per il registro (tag «lettore»): errori di lettura che non fermano il lavoro */
   note: string[];
@@ -46,13 +50,19 @@ export const renderPages: PageRenderer = async function* (pdf, dpi) {
  */
 export async function readPdf(native: NativeReader, pdf: string, render: PageRenderer = renderPages): Promise<Lettura> {
   const barcodes: string[] = [];
+  const fronte: string[] = [];
+  const retro: string[] = [];
+  const aggiungi = (raw: string) => {
+    addClean(barcodes, raw);
+    addClean(isBack(raw) ? retro : fronte, raw);
+  };
   const note: string[] = [];
   let lettore = 'sorter_barcode';
   const base = pdf.split(/[\\/]/).pop();
   try {
     let needRender = false;
     try {
-      for (const c of native.readFile(pdf)) addClean(barcodes, c.value);
+      for (const c of native.readFile(pdf)) aggiungi(c.value);
     } catch (e) {
       if (!(e instanceof ReadError)) throw e;
       needRender = true; // nessuna immagine che la libreria sappia aprire: ci pensa il renderer
@@ -60,12 +70,12 @@ export async function readPdf(native: NativeReader, pdf: string, render: PageRen
     if (needRender) {
       lettore = 'sorter_barcode (pagine renderizzate)';
       for await (const page of render(pdf, RENDER_DPI)) {
-        for (const c of native.readGray(page.pixels, page.width, page.height)) addClean(barcodes, c.value);
-        if (selectRight(barcodes) !== null) break;
+        for (const c of native.readGray(page.pixels, page.width, page.height)) aggiungi(c.value);
+        if (selectRight(fronte) !== null) break; // il fronte trovato basta; con solo il retro si guardano anche le altre pagine
       }
     }
   } catch (e) {
     note.push(`sorter_barcode su ${base}: ${e instanceof Error ? e.message : String(e)}`);
   }
-  return { barcodes, lettore, note };
+  return { barcodes, fronte, retro, lettore, note };
 }

@@ -7,6 +7,8 @@ import { readPdf } from '../src/main/reader/barcode';
 import { RenameJob, workerReaderFactory, type PdfReader } from '../src/main/core/job';
 import { ElaborazioneService, type ServiceEvent } from '../src/main/core/service';
 import { StoricoStore } from '../src/main/core/store';
+import { anteprimaPermessa, leggiAnomalie } from '../src/main/core/anomalie';
+import { anteprimaPdf } from '../src/main/reader/anteprima';
 import type { JobParams } from '../src/shared/rules';
 
 let workerFile = '';
@@ -77,17 +79,18 @@ describe('RenameJob con i lavoratori veri (worker thread)', () => {
     fs.copyFileSync(sample, path.join(t.input, 'sotto', 'dentro.pdf')); // le sottocartelle non si leggono
 
     const lines: string[] = [];
-    const job = new RenameJob(params(t), { readerFactory: workerReaderFactory(workerFile, DLL), log: (tag, text) => lines.push(`[${tag}] ${text}`), cpu: () => 10, maxWorkers: 3, progressEveryMs: 50 });
+    // COMPIUTAGIACENZA: un solo barcode, quindi il codice del solo -BACK dei PDF del sorter vale ancora (le altre vie sono nei test sulle anomalie)
+    const job = new RenameJob({ ...params(t), esito: 'COMPIUTAGIACENZA' }, { readerFactory: workerReaderFactory(workerFile, DLL), log: (tag, text) => lines.push(`[${tag}] ${text}`), cpu: () => 10, maxWorkers: 3, progressEveryMs: 50 });
     const before = fs.readFileSync(path.join(t.input, 'a.pdf'));
     const r = await job.run();
 
     // a, B, è ünï → RB0000593170 (3 nomi con i suffissi _1 _2), vettoriale → 286524542334; vuoto e rotto non letti
-    expect(r).toEqual({ ok: 4, unread: 2, errors: 0, aborted: false });
+    expect(r).toEqual({ ok: 4, unread: 2, errors: 0, anomalies: 0, aborted: false });
     const out = fs.readdirSync(t.output).sort();
-    const base = 'RB0000593170-sorter-CONSEGNATO-000063064-2026-MP297';
+    const base = 'RB0000593170-sorter-COMPIUTAGIACENZA-000063064-2026-MP297';
     expect(out).toEqual([
       'LOG_DATAMATRIX_NON_LETTI.txt', 'LOG_ERRORI.txt', 'LOG_OK.txt',
-      '286524542334-sorter-CONSEGNATO-000063064-2026-MP297.pdf',
+      '286524542334-sorter-COMPIUTAGIACENZA-000063064-2026-MP297.pdf',
       `${base}.pdf`, `${base}_1.pdf`, `${base}_2.pdf`
     ].sort());
     // la copia e' identica all'originale, che e' ancora dov'era
@@ -106,7 +109,7 @@ describe('RenameJob con i lavoratori veri (worker thread)', () => {
     expect(lines[0]).toContain('trovati 6 PDF');
     expect(lines.filter((l) => l.startsWith('[rename]'))).toHaveLength(4);
     expect(lines.filter((l) => l.startsWith('[barcode]'))).toHaveLength(2);
-    expect(lines[lines.length - 1]).toContain('fine: ok=4 nonLetti=2 errori=0');
+    expect(lines[lines.length - 1]).toContain('fine: ok=4 nonLetti=2 anomalie=0 errori=0');
   }, 120000);
 
   it('una cartella di output che non si puo creare e un errore fatale contato, non un lavoro riuscito con zero file', async () => {
@@ -125,7 +128,7 @@ describe('RenameJob con i lavoratori veri (worker thread)', () => {
     const t = fresh('job3');
     let created = 0;
     const r = await new RenameJob(params(t), { readerFactory: () => { created++; throw new Error('non deve partire'); }, log: () => {} }).run();
-    expect(r).toEqual({ ok: 0, unread: 0, errors: 0, aborted: false });
+    expect(r).toEqual({ ok: 0, unread: 0, errors: 0, anomalies: 0, aborted: false });
     expect(created).toBe(0);
   });
 });
@@ -208,7 +211,7 @@ describe('ElaborazioneService: lo storico segue il lavoro', () => {
     const store = new StoricoStore(path.join(t.dir, 'dati'));
     const events: ServiceEvent[] = [];
     const svc = new ElaborazioneService({ store, controlDir: path.join(t.dir, 'dati'), readerVersion: '1.2.1', readerFactory: workerReaderFactory(workerFile, DLL), emit: (e) => events.push(e), cpu: () => 10, progressEveryMs: 50 });
-    const form = { input: t.input, output: t.output, esito: 'CONSEGNATO', istat: '63064', anno: '2026', pacco: 'mp297' };
+    const form = { input: t.input, output: t.output, esito: 'COMPIUTAGIACENZA', istat: '63064', anno: '2026', pacco: 'mp297' };
 
     expect(svc.start({ ...form, anno: '26' })).toMatchObject({ ok: false });
     expect(svc.start({ ...form, input: path.join(t.dir, 'non-esiste') })).toMatchObject({ ok: false, error: expect.stringContaining('Input') });
@@ -237,7 +240,7 @@ describe('ElaborazioneService: lo storico segue il lavoro', () => {
     for (let i = 1; i <= 60; i++) fs.copyFileSync(sample, path.join(t.input, `s${i}.pdf`));
     const store = new StoricoStore(path.join(t.dir, 'dati'));
     const svc = new ElaborazioneService({ store, controlDir: t.dir, readerVersion: '1.2.1', readerFactory: workerReaderFactory(workerFile, DLL), emit: () => {}, cpu: () => 10, progressEveryMs: 50 });
-    svc.start({ input: t.input, output: t.output, esito: 'CONSEGNATO', istat: '1', anno: '2026', pacco: 'A' });
+    svc.start({ input: t.input, output: t.output, esito: 'COMPIUTAGIACENZA', istat: '1', anno: '2026', pacco: 'A' });
     await new Promise((r) => setTimeout(r, 1500));
     svc.stop();
     expect(await svc.waitFinished(60000)).toBe(true);
@@ -248,4 +251,79 @@ describe('ElaborazioneService: lo storico segue il lavoro', () => {
     const size = fs.statSync(sample).size;
     for (const f of fs.readdirSync(t.output).filter((x) => x.endsWith('.pdf'))) expect(fs.statSync(path.join(t.output, f)).size).toBe(size);
   }, 120000);
+});
+
+describe('anomalie: fronte mancante con un esito a due barcode', () => {
+  const lettore = (per: Record<string, { fronte: string[]; retro: string[] }>): PdfReader => ({
+    read: async (f) => {
+      const l = per[path.basename(f)] ?? { fronte: [], retro: [] };
+      return { barcodes: [...l.fronte, ...l.retro], fronte: l.fronte, retro: l.retro, lettore: 'finto', note: [] };
+    },
+    close: () => {}
+  });
+  const preparati = (nome: string, files: string[]) => {
+    const t = fresh(nome);
+    for (const f of files) fs.writeFileSync(path.join(t.input, f), 'contenuto di ' + f);
+    return t;
+  };
+
+  it('il PDF col solo -BACK va in <output>\\ANOMALIE col nome originale, non si rinomina, l\'originale resta; il motivo e\' in LOG_ANOMALIE.txt e nel registro', async () => {
+    const t = preparati('anom1', ['ok.pdf', 'soloretro.pdf', 'niente.pdf']);
+    const lines: string[] = [];
+    const r = await new RenameJob(params(t), { readerFactory: () => lettore({ 'ok.pdf': { fronte: ['AC0002804003'], retro: ['AC0002804003'] }, 'soloretro.pdf': { fronte: [], retro: ['RB0000593170'] } }), log: (g, x) => lines.push(`[${g}] ${x}`), cpu: () => 0, progressEveryMs: 20 }).run();
+    expect(r).toEqual({ ok: 1, unread: 1, errors: 0, anomalies: 1, aborted: false });
+    expect(fs.readdirSync(t.output).filter((f) => f.endsWith('.pdf'))).toEqual(['AC0002804003-sorter-CONSEGNATO-000063064-2026-MP297.pdf']);
+    expect(fs.readdirSync(path.join(t.output, 'ANOMALIE'))).toEqual(['soloretro.pdf']);
+    expect(fs.readFileSync(path.join(t.output, 'ANOMALIE', 'soloretro.pdf'), 'utf8')).toBe('contenuto di soloretro.pdf');
+    expect(fs.existsSync(path.join(t.input, 'soloretro.pdf'))).toBe(true);
+    const log = fs.readFileSync(path.join(t.output, 'LOG_ANOMALIE.txt'), 'utf8');
+    expect(log).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+;soloretro\.pdf;manca il barcode del fronte.*letti: \[RB0000593170\]/);
+    expect(lines.filter((l) => l.startsWith('[anomalia]'))).toHaveLength(1);
+    expect(lines[lines.length - 1]).toContain('anomalie=1');
+    // il motivo si legge dalla cartella, senza passare dal lavoro
+    expect(leggiAnomalie(t.output)).toEqual([{ file: 'soloretro.pdf', percorso: path.join(t.output, 'ANOMALIE', 'soloretro.pdf'), motivo: expect.stringContaining('manca il barcode del fronte'), dimensione: 26 }]);
+  });
+
+  it('con COMPIUTAGIACENZA lo stesso PDF si rinomina dal -BACK e non c\'e\' nessuna cartella ANOMALIE', async () => {
+    const t = preparati('anom2', ['soloretro.pdf']);
+    const r = await new RenameJob({ ...params(t), esito: 'COMPIUTAGIACENZA' }, { readerFactory: () => lettore({ 'soloretro.pdf': { fronte: [], retro: ['RB0000593170'] } }), log: () => {}, cpu: () => 0, progressEveryMs: 20 }).run();
+    expect(r).toMatchObject({ ok: 1, anomalies: 0 });
+    expect(fs.existsSync(path.join(t.output, 'ANOMALIE'))).toBe(false);
+    expect(fs.existsSync(path.join(t.output, 'LOG_ANOMALIE.txt'))).toBe(false);
+  });
+
+  it('due anomalie con lo stesso nome (output riusato) non si sovrascrivono: il secondo diventa _1', async () => {
+    const t = preparati('anom3', ['soloretro.pdf']);
+    const mk = () => new RenameJob(params(t), { readerFactory: () => lettore({ 'soloretro.pdf': { fronte: [], retro: ['RB0000593170'] } }), log: () => {}, cpu: () => 0, progressEveryMs: 20 }).run();
+    await mk();
+    await mk();
+    expect(fs.readdirSync(path.join(t.output, 'ANOMALIE')).sort()).toEqual(['soloretro.pdf', 'soloretro_1.pdf']);
+    expect(leggiAnomalie(t.output).map((a) => a.file)).toEqual(['soloretro.pdf', 'soloretro_1.pdf']);
+    expect(leggiAnomalie(t.output)[1].motivo).toContain('manca il barcode del fronte'); // il _1 eredita il motivo del nome originale
+  });
+
+  it('un PDF vero del sorter, che ha solo il -BACK, con un esito a due barcode finisce in anomalia', async () => {
+    const t = fresh('anom4');
+    fs.copyFileSync(sample, path.join(t.input, 'a.pdf'));
+    const r = await new RenameJob(params(t), { readerFactory: workerReaderFactory(workerFile, DLL), log: () => {}, cpu: () => 0, progressEveryMs: 20 }).run();
+    const l = await readPdf(loadNative(DLL), sample);
+    expect({ fronte: l.fronte, retro: l.retro }).toEqual({ fronte: [], retro: ['RB0000593170'] });
+    expect(r).toMatchObject({ ok: 0, anomalies: 1 });
+  }, 60000);
+
+  it('l\'anteprima: solo PDF dentro <output>\\ANOMALIE di una cartella nota; renderizza le pagine in PNG', async () => {
+    const t = fresh('anom5');
+    fs.mkdirSync(path.join(t.output, 'ANOMALIE'), { recursive: true });
+    const nel = path.join(t.output, 'ANOMALIE', 'x.pdf');
+    fs.copyFileSync(sample, nel);
+    expect(anteprimaPermessa(nel, [t.output])).toBe(true);
+    expect(anteprimaPermessa(nel, [path.join(t.dir, 'altro')])).toBe(false);
+    expect(anteprimaPermessa(sample, [t.output])).toBe(false); // fuori dalla cartella ANOMALIE
+    expect(anteprimaPermessa(path.join(t.output, 'ANOMALIE', '..', 'LOG_OK.txt'), [t.output])).toBe(false);
+    expect(anteprimaPermessa(path.join(t.output, 'ANOMALIE', '..', '..', 'in', 'a.pdf'), [t.output])).toBe(false); // percorso che esce
+    expect(anteprimaPermessa('relativo/x.pdf', [t.output])).toBe(false);
+    const pagine = await anteprimaPdf(nel, 2);
+    expect(pagine.length).toBeGreaterThan(0);
+    expect(pagine[0]).toMatch(/^data:image\/png;base64,/);
+  }, 60000);
 });

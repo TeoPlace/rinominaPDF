@@ -8,6 +8,8 @@ export const CH = {
   stop: 'rp:stop',
   clearHistory: 'rp:clear-history',
   openFolder: 'rp:open-folder',
+  anomalie: 'rp:anomalie',
+  anteprima: 'rp:anteprima',
   // eventi
   evHistory: 'rp:ev-history',
   evStarted: 'rp:ev-started',
@@ -21,6 +23,8 @@ export interface Progress {
   total: number;
   ok: number;
   unread: number;
+  /** PDF messi in ANOMALIE (fronte mancante) */
+  anomalies: number;
   errors: number;
   /** cosa ha in mano ogni lavoratore: «worker-1» → nome del file */
   workers: { name: string; file: string }[];
@@ -38,6 +42,14 @@ export interface AppState {
   controlDir: string;
   /** l'elaborazione in corso, se c'e' */
   running: { elaborazione: Elaborazione; progress: Progress; log: LogLine[] } | null;
+}
+
+/** Un PDF messo in `<output>\\ANOMALIE`: il nome, il percorso della copia e perche'. */
+export interface Anomalia {
+  file: string;
+  percorso: string;
+  motivo: string;
+  dimensione: number;
 }
 
 export type StartResult = { ok: true } | { ok: false; error: string };

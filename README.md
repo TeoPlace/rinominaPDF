@@ -33,6 +33,7 @@ scheda in alto, centro e **pannello in basso** (Console, Network, Performance, T
   mentre ne gira una il form si compila ma non parte.
 - **Elaborazione in corso**: barra 0–100%, l'**animazione arcade anni '90** (un documento viaggia dalla cartella di input allo scanner e poi
   all'output; gira solo finché la vista è a schermo), «Interrompi» e cosa ha in mano ogni lavoratore (`worker-1 → file.pdf`).
+- **Anomalie**: se un PDF ha solo il barcode del retro (`-BACK`) e l'esito prevede due barcode (tutti tranne COMPIUTAGIACENZA), non si rinomina: se ne mette una copia in `<output>\ANOMALIE`, il motivo in `LOG_ANOMALIE.txt`, e il riepilogo (e la vista in corso) mostrano l'elenco con l'anteprima del PDF.
 - **Riepilogo** (un clic su una voce dello storico): rinominati, non letti, errori, i dati usati, «Apri cartella di output», «Riusa questi dati».
 - **Registro** (pannello in basso): in cima rinominati / non letti / errori, **CPU, RAM** e lavoratori attivi; sotto le righe con l'ora
   (`[rename]`, `[barcode]`, `[errore]`, `[job]`, `[lettore]`). I filtri per categoria **nascondono** le righe; niente scorrimento automatico.

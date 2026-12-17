@@ -8,6 +8,8 @@ import { loadNative } from './reader/native';
 import { StoricoStore } from './core/store';
 import { ElaborazioneService, cpuSampler } from './core/service';
 import { workerReaderFactory } from './core/job';
+import { anteprimaPermessa, leggiAnomalie } from './core/anomalie';
+import { anteprimaPdf } from './reader/anteprima';
 
 const { createKit, controlDir } = kitPkg;
 
@@ -79,7 +81,7 @@ if (!app.requestSingleInstanceLock()) {
         else {
           send(CH.evFinished, e.elaborazione);
           const x = e.elaborazione;
-          log(x.errori > 0 ? 'warn' : 'info', `${x.interrotta ? 'Interrotta' : 'Finita'}: ${x.rinominati} rinominati, ${x.nonLetti} non letti, ${x.errori} errori`);
+          log(x.errori > 0 || (x.anomalie ?? 0) > 0 ? 'warn' : 'info', `${x.interrotta ? 'Interrotta' : 'Finita'}: ${x.rinominati} rinominati, ${x.nonLetti} non letti, ${x.anomalie ?? 0} anomalie, ${x.errori} errori`);
         }
       }
     });
@@ -104,6 +106,13 @@ if (!app.requestSingleInstanceLock()) {
       return true;
     });
     ipcMain.handle(CH.openFolder, (_e, folder: string) => (typeof folder === 'string' && fs.existsSync(folder) ? shell.openPath(folder) : ''));
+
+    // i PDF in anomalia (cartella ANOMALIE dell'output) e la loro anteprima; l'anteprima solo dentro le cartelle di output dello storico
+    ipcMain.handle(CH.anomalie, (_e, output: string) => (typeof output === 'string' && output ? leggiAnomalie(output) : []));
+    ipcMain.handle(CH.anteprima, async (_e, file: string) => {
+      if (!anteprimaPermessa(file, service.state().history.map((h) => h.output))) throw new Error('PDF non consentito');
+      return anteprimaPdf(file);
+    });
 
     kit = createKit({ getWindow: () => win });
 

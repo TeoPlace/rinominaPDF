@@ -87,6 +87,42 @@ export function validateForm(f: JobForm): { ok: true; params: JobParams } | { ok
   return { ok: true, params: { input, output, esito: f.esito, istat: padIstat(istat), anno, pacco: pacco.toUpperCase() } };
 }
 
+/** Un valore letto dal retro: sorter-fx lo distingue dal suffisso `-BACK` (le righe del job-sorter). */
+export const isBack = (raw: string): boolean => raw.includes('-BACK');
+
+/**
+ * Esiti per cui l'atto ha UN SOLO barcode (come in SorterNext: `IsActCompiutaGiacenza`, l'atto in compiuta giacenza non ha il retro
+ * letto). Per tutti gli altri il fronte e il retro hanno ciascuno il suo codice: se il fronte non c'e' e si trova solo il `-BACK`,
+ * il PDF e' un'anomalia.
+ */
+export const ESITI_UN_BARCODE: readonly string[] = ['COMPIUTAGIACENZA'];
+
+/** Cio' che il lettore ha trovato in un PDF. `fronte` e `retro` sono opzionali: senza, tutti i codici valgono come fronte (come prima). */
+export interface CodiciLetti {
+  barcodes: string[];
+  fronte?: string[];
+  retro?: string[];
+}
+
+export type Scelta =
+  | { tipo: 'ok'; barcode: string }
+  | { tipo: 'anomalia'; barcode: string; motivo: string }
+  | { tipo: 'nonLetto' };
+
+/**
+ * Cosa fare di un PDF letto. Il nome si prende dal fronte (i codici senza `-BACK`). Se il fronte non c'e' ma c'e' il `-BACK`:
+ * per un esito a un solo barcode si usa quel codice (come prima, il `-BACK` si toglie); per gli altri esiti e' un'anomalia e il PDF non
+ * si rinomina. Senza nessun codice valido il PDF e' «non letto».
+ */
+export function decidi(esito: string, l: CodiciLetti): Scelta {
+  const fronte = selectRight(l.fronte ?? l.barcodes);
+  if (fronte !== null) return { tipo: 'ok', barcode: fronte };
+  const retro = selectRight(l.retro ?? []);
+  if (retro === null) return { tipo: 'nonLetto' };
+  if (ESITI_UN_BARCODE.includes(esito)) return { tipo: 'ok', barcode: retro };
+  return { tipo: 'anomalia', barcode: retro, motivo: `manca il barcode del fronte: letto solo il retro (${retro}-BACK) e l'esito ${esito} ne prevede due` };
+}
+
 /** Pulizia barcode identica a barcodeClean di sorter-fx. */
 export function cleanBarcode(barcode: string): string {
   let ret = barcode.replace(/-BACK/g, '').replace(/ /g, '').replace(/"/g, '');
@@ -139,34 +175,37 @@ export interface Elaborazione {
   nonLetti: number;
   errori: number;
   interrotta: boolean;
+  /** i PDF copiati in `<output>\ANOMALIE` senza rinominarli (dalla 2.0.8; assente nelle voci piu' vecchie) */
+  anomalie?: number;
 }
 
-export type Stato = 'IN_CORSO' | 'RIUSCITA' | 'NON_LETTI' | 'VUOTA' | 'ERRORE';
+export type Stato = 'IN_CORSO' | 'RIUSCITA' | 'NON_LETTI' | 'ANOMALIE' | 'VUOTA' | 'ERRORE';
 
 /** Il pallino: un elenco piu' corto del previsto non deve sembrare un lavoro andato bene. */
 export function statoOf(e: Elaborazione): Stato {
   if (e.finitaIl === 0) return 'IN_CORSO';
   if (e.interrotta || e.errori > 0) return 'ERRORE';
+  if ((e.anomalie ?? 0) > 0) return 'ANOMALIE';
   if (e.nonLetti > 0) return 'NON_LETTI';
   return e.rinominati === 0 ? 'VUOTA' : 'RIUSCITA';
 }
 
 export const inizio = (p: JobParams, adesso: number): Elaborazione => ({
   iniziataIl: adesso, finitaIl: 0, input: p.input, output: p.output, esito: p.esito, istat: p.istat, anno: p.anno, pacco: p.pacco,
-  rinominati: 0, nonLetti: 0, errori: 0, interrotta: false
+  rinominati: 0, nonLetti: 0, errori: 0, interrotta: false, anomalie: 0
 });
 
-export const fine = (e: Elaborazione, ok: number, unread: number, errors: number, aborted: boolean, adesso: number): Elaborazione => ({
-  ...e, finitaIl: adesso, rinominati: ok, nonLetti: unread, errori: errors, interrotta: aborted
+export const fine = (e: Elaborazione, ok: number, unread: number, errors: number, aborted: boolean, adesso: number, anomalie = 0): Elaborazione => ({
+  ...e, finitaIl: adesso, rinominati: ok, nonLetti: unread, errori: errors, interrotta: aborted, anomalie
 });
 
 // ---- il registro ---------------------------------------------------------------------------------------------------
-export type LogCategory = 'rinominati' | 'nonLetti' | 'errori' | 'lavoro';
-export const LOG_LABEL: Record<LogCategory, string> = { rinominati: 'Rinominati', nonLetti: 'Non letti', errori: 'Errori', lavoro: 'Lavoro e lettore' };
+export type LogCategory = 'rinominati' | 'nonLetti' | 'anomalie' | 'errori' | 'lavoro';
+export const LOG_LABEL: Record<LogCategory, string> = { rinominati: 'Rinominati', nonLetti: 'Non letti', anomalie: 'Anomalie', errori: 'Errori', lavoro: 'Lavoro e lettore' };
 
 /** Dal tag con cui i lavoratori scrivono nel registro. */
 export const categoryOfTag = (tag: string): LogCategory =>
-  tag === 'rename' ? 'rinominati' : tag === 'barcode' ? 'nonLetti' : tag === 'errore' ? 'errori' : 'lavoro';
+  tag === 'rename' ? 'rinominati' : tag === 'barcode' ? 'nonLetti' : tag === 'anomalia' ? 'anomalie' : tag === 'errore' ? 'errori' : 'lavoro';
 
 export interface LogLine {
   at: number;

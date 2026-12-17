@@ -36,6 +36,20 @@ contratto verso chi lavora i lotti, portate dalla 1.x senza cambiare un caratter
 - Difetto noto, non del lettore: la ricerca come sottostringa (`INNER_CODES`) prende `OO6986475960` da `...OOOO698647596022` nel DataMatrix di Poste:
   3 nomi sbagliati su 300 con la sola libreria. Conservato (c'e' un test che lo documenta): correggerlo cambia i nomi gia' dati ai lotti.
 
+## Fronte, retro e anomalie (dalla 2.0.8)
+
+`cleanBarcode` toglie `-BACK`, quindi `AC…` e `AC…-BACK` diventavano lo stesso codice. Ora `barcode.ts` tiene anche due elenchi, `fronte` (codici senza
+`-BACK`) e `retro` (con `-BACK`), e `decidi(esito, lettura)` in `rules.ts` sceglie: il nome viene dal **fronte** (`selectRight`, invariata); se il fronte
+non c'e' ma c'e' il `-BACK`, per un esito a **un solo barcode** (`ESITI_UN_BARCODE` = solo `COMPIUTAGIACENZA`, come `IsActCompiutaGiacenza` di SorterNext) si
+usa il `-BACK` come sempre, per **tutti gli altri esiti e' un'anomalia**: il PDF NON si rinomina, se ne copia l'originale (stesso nome) in `<output>\ANOMALIE`,
+il motivo va in `LOG_ANOMALIE.txt` (creato alla prima anomalia) e nel registro con tag `[anomalia]`; l'originale in input non si tocca. Un lettore che non
+distingue fronte e retro (campi assenti) vale come prima. L'interfaccia mostra l'elenco con l'anteprima delle prime due pagine (`rp:anomalie`, `rp:anteprima`,
+`core/anomalie.ts`, `reader/anteprima.ts`); l'anteprima si apre solo per PDF dentro `ANOMALIE` di una cartella di output dello storico.
+**Non fatto**: la conversione AB↔AC secondo l'esito (in SorterNext non c'e' una tabella: c'e' solo l'equivalenza `BarcodeEquivalence`); il nome tiene il codice letto.
+Nel PDF di esempio (`AC0002804003-sorter-CONSEGNATO-…`) il lettore trova DM `AC…` (fronte), DM `AC…-BACK` e code128 `AN…` (senza `-BACK`, quindi contato come fronte:
+le pagine non si distinguono); `AB0002804003` e' solo testo stampato. **Rischio**: i PDF che hanno solo il `-BACK` leggibile (come `tests/fixtures/sample.pdf`)
+con un esito a due barcode ora vanno in anomalia; la quota sui lotti veri non e' stata misurata.
+
 ## Dati e compatibilita' con la 1.x
 
 `%LOCALAPPDATA%\rinominaPDF\elaborazioni.json`, STESSO file e STESSI campi della 1.x (Jackson): `src/main/core/store.ts`. **Non rinominare i campi**

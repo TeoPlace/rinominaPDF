@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TMP } from './helpers';
-import { addClean, buildFileName, categoryOfTag, cleanBarcode, fine, inizio, padIstat, selectRight, statoOf, validateForm, type JobForm } from '../src/shared/rules';
+import { addClean, buildFileName, categoryOfTag, cleanBarcode, decidi, fine, inizio, isBack, padIstat, selectRight, statoOf, validateForm, type JobForm } from '../src/shared/rules';
 import { StoricoStore } from '../src/main/core/store';
 
 describe('scelta del barcode giusto (le famiglie di SorterNext)', () => {
@@ -108,7 +108,7 @@ describe('lo storico (stesso elaborazioni.json della 1.x)', () => {
     fs.mkdirSync(dir, { recursive: true });
     const e = { iniziataIl: 1000, finitaIl: 2000, input: 'C:\\in', output: 'C:\\out', esito: 'CONSEGNATO', istat: '000000001', anno: '2026', pacco: 'MP1', rinominati: 5, nonLetti: 1, errori: 0, interrotta: false };
     fs.writeFileSync(path.join(dir, 'elaborazioni.json'), JSON.stringify([e], null, 2));
-    expect(new StoricoStore(dir).carica()).toEqual([e]);
+    expect(new StoricoStore(dir).carica()).toEqual([{ ...e, anomalie: 0 }]); // una voce di prima della 2.0.8 non ha il campo: vale zero
   });
   it('rilegge quello che ha scritto; una voce rimasta in corso si rilegge interrotta', () => {
     const s = new StoricoStore(dir);
@@ -135,5 +135,44 @@ describe('lo storico (stesso elaborazioni.json della 1.x)', () => {
   });
   it('le categorie del registro', () => {
     expect(['rename', 'barcode', 'errore', 'job', 'lettore'].map(categoryOfTag)).toEqual(['rinominati', 'nonLetti', 'errori', 'lavoro', 'lavoro']);
+  });
+});
+
+describe('fronte, retro e anomalie (2.0.8)', () => {
+  it('il retro e\' quello che finisce in -BACK', () => {
+    expect(isBack('AC0002804003-BACK')).toBe(true);
+    expect(isBack('AC0002804003')).toBe(false);
+  });
+
+  it('il caso del PDF di esempio: fronte AC, retro AC-BACK e AN: il nome viene dal fronte, per qualunque esito', () => {
+    const l = { barcodes: ['AC0002804003', 'AN0002804003'], fronte: ['AC0002804003', 'AN0002804003'], retro: ['AC0002804003'] };
+    for (const esito of ['CONSEGNATO', 'COMPIUTAGIACENZA', 'RIFIUTATO']) expect(decidi(esito, l)).toEqual({ tipo: 'ok', barcode: 'AC0002804003' });
+  });
+
+  it('fronte mancante e solo il -BACK: un esito a due barcode e\' un\'anomalia, COMPIUTAGIACENZA (un solo barcode) usa il -BACK come prima', () => {
+    const l = { barcodes: ['RB0000593170'], fronte: [], retro: ['RB0000593170'] };
+    expect(decidi('CONSEGNATO', l)).toMatchObject({ tipo: 'anomalia', barcode: 'RB0000593170', motivo: expect.stringContaining('manca il barcode del fronte') });
+    for (const esito of ['RIFIUTATO', 'TRASFERITO', 'IRREPERIBILE', 'EMESSOCAD', 'DECEDUTO', 'ATTIVITACESSATA']) expect(decidi(esito, l).tipo).toBe('anomalia');
+    expect(decidi('COMPIUTAGIACENZA', l)).toEqual({ tipo: 'ok', barcode: 'RB0000593170' });
+  });
+
+  it('nessun codice valido: non letto, per ogni esito; solo il retro ma di una famiglia non riconosciuta: non letto', () => {
+    expect(decidi('CONSEGNATO', { barcodes: [], fronte: [], retro: [] })).toEqual({ tipo: 'nonLetto' });
+    expect(decidi('COMPIUTAGIACENZA', { barcodes: ['XYZ'], fronte: [], retro: ['XYZ'] })).toEqual({ tipo: 'nonLetto' });
+  });
+
+  it('un lettore che non distingue fronte e retro (senza i due elenchi) vale come prima: tutto e\' fronte', () => {
+    expect(decidi('CONSEGNATO', { barcodes: ['RB0000593170'] })).toEqual({ tipo: 'ok', barcode: 'RB0000593170' });
+    expect(decidi('CONSEGNATO', { barcodes: [] })).toEqual({ tipo: 'nonLetto' });
+  });
+
+  it('lo storico: le anomalie si salvano e si rileggono; una voce senza il campo vale zero; lo stato e\' «anomalie» se non ci sono errori', () => {
+    const e = fine(inizio(P, 1), 5, 1, 0, false, 2, 3);
+    expect(e.anomalie).toBe(3);
+    expect(statoOf(e)).toBe('ANOMALIE');
+    expect(statoOf({ ...e, errori: 1 })).toBe('ERRORE');
+    expect(statoOf({ ...e, anomalie: 0 })).toBe('NON_LETTI');
+    expect(statoOf({ ...e, anomalie: undefined, nonLetti: 0 })).toBe('RIUSCITA');
+    expect(categoryOfTag('anomalia')).toBe('anomalie');
   });
 });

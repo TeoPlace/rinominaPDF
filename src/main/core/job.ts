@@ -3,10 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { Progress } from '../../shared/api';
-import { buildFileName, selectRight, type JobParams, type LogLine } from '../../shared/rules';
+import { buildFileName, decidi, type JobParams, type LogLine } from '../../shared/rules';
 import type { Lettura } from '../reader/barcode';
 import type { WorkerJob, WorkerReply } from '../worker/reader';
 import { FileLogs } from './fileLogs';
+
+/** La cartella, dentro l'output, dove vanno i PDF da controllare a mano. */
+export const ANOMALIE_DIR = 'ANOMALIE';
 
 /** Un lavoratore che legge un PDF alla volta. */
 export interface PdfReader {
@@ -59,6 +62,8 @@ export interface JobResult {
   ok: number;
   unread: number;
   errors: number;
+  /** PDF copiati in `<output>\\ANOMALIE` senza rinominarli */
+  anomalies: number;
   aborted: boolean;
 }
 
@@ -73,11 +78,13 @@ export class RenameJob {
   private workers = new Map<string, string>();
   private ok = 0;
   private unread = 0;
+  private anomalies = 0;
   private errors = 0;
   private done = 0;
   private total = 0;
   private limit = 1;
   private readonly reserved = new Set<string>();
+  private readonly reservedAnomalie = new Set<string>();
 
   constructor(private readonly params: JobParams, private readonly deps: JobDeps) {}
 
@@ -153,14 +160,14 @@ export class RenameJob {
       if (timer) clearInterval(timer);
       for (const r of readers) r.reader.close();
       this.workers.clear();
-      log('job', `fine: ok=${this.ok} nonLetti=${this.unread} errori=${this.errors}${this.aborted ? ' (interrotto)' : ''}`);
+      log('job', `fine: ok=${this.ok} nonLetti=${this.unread} anomalie=${this.anomalies} errori=${this.errors}${this.aborted ? ' (interrotto)' : ''}`);
       deps.onProgress?.(this.snapshot());
     }
     return this.result();
   }
 
   private result(): JobResult {
-    return { ok: this.ok, unread: this.unread, errors: this.errors, aborted: this.aborted };
+    return { ok: this.ok, unread: this.unread, errors: this.errors, anomalies: this.anomalies, aborted: this.aborted };
   }
 
   /** +1 lavoratore se la CPU e' sotto il 90%, -1 altrimenti, mai meno di 1 ne' piu' del massimo. */
@@ -176,6 +183,7 @@ export class RenameJob {
       total: this.total,
       ok: this.ok,
       unread: this.unread,
+      anomalies: this.anomalies,
       errors: this.errors,
       workers: [...this.workers.entries()].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })).map(([name, file]) => ({ name, file })),
       cpu: this.deps.cpu?.() ?? 0,
@@ -191,14 +199,18 @@ export class RenameJob {
     try {
       const lettura = await reader.read(path.join(params.input, fileName));
       for (const n of lettura.note) deps.log('lettore', n);
-      const barcode = selectRight(lettura.barcodes);
-      if (barcode === null) {
+      const scelta = decidi(params.esito, lettura);
+      if (scelta.tipo === 'anomalia') {
+        await this.anomalia(fileName, scelta.motivo, lettura.barcodes, logs);
+        return;
+      }
+      if (scelta.tipo === 'nonLetto') {
         this.unread++;
         logs.unread(fileName, `barcode non leggibile (${lettura.lettore}), letti: [${lettura.barcodes.join(', ')}]`);
         deps.log('barcode', `${fileName} -> NON LETTO con ${lettura.lettore} (trovati: [${lettura.barcodes.join(', ')}])`);
         return;
       }
-      const target = this.uniqueTarget(buildFileName(params, barcode));
+      const target = this.uniqueTarget(buildFileName(params, scelta.barcode));
       const source = path.join(params.input, fileName);
       await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL);
       const st = await fs.promises.stat(source);
@@ -212,6 +224,27 @@ export class RenameJob {
       logs.error(fileName, e);
       deps.log('errore', `${fileName}: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /**
+   * Fronte mancante con un esito che ne prevede due: il PDF NON si rinomina, se ne mette una copia (col nome originale) in
+   * `<output>\ANOMALIE`, e se ne scrive il motivo in LOG_ANOMALIE.txt. L'originale in input non si tocca.
+   */
+  private async anomalia(fileName: string, motivo: string, letti: string[], logs: FileLogs) {
+    const dir = path.join(this.params.output, ANOMALIE_DIR);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const source = path.join(this.params.input, fileName);
+    const stem = fileName.replace(/\.pdf$/i, '');
+    let target = path.join(dir, fileName);
+    let n = 1;
+    while (this.reservedAnomalie.has(target.toLowerCase()) || fs.existsSync(target)) target = path.join(dir, `${stem}_${n++}.pdf`);
+    this.reservedAnomalie.add(target.toLowerCase());
+    await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL);
+    const st = await fs.promises.stat(source);
+    await fs.promises.utimes(target, st.atime, st.mtime);
+    this.anomalies++;
+    logs.anomaly(fileName, `${motivo}; letti: [${letti.join(', ')}]`);
+    this.deps.log('anomalia', `${fileName} -> ANOMALIA: ${motivo} (copia in ${ANOMALIE_DIR}\\${path.basename(target)})`);
   }
 
   /** Evita collisioni se due PDF producono lo stesso nome (anche fra due che finiscono insieme). */

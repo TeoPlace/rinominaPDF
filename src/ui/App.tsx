@@ -4,16 +4,18 @@ import { IconCopy, IconFolderOpen, IconListDetails, IconPlayerPlay, IconPlayerSt
 import { CH, type AppState, type Progress, type StartResult } from '../shared/api';
 import { ESITI, LOG_LABEL, categoryOfTag, statoOf, validateForm, type Elaborazione, type JobForm, type LogCategory, type LogLine, type Stato } from '../shared/rules';
 import { Retro } from './Retro';
+import { Anomalie } from './Anomalie';
 import './rp.css';
 
 const teo = () => getTeo();
 const invoke = <T,>(channel: string, ...args: unknown[]) => teo().invoke<T>(channel, ...args);
 
-const DOT: Record<Stato, string> = { IN_CORSO: 'var(--accent)', RIUSCITA: 'var(--green)', NON_LETTI: '#e5b567', VUOTA: 'var(--muted)', ERRORE: 'var(--danger)' };
+const DOT: Record<Stato, string> = { IN_CORSO: 'var(--accent)', RIUSCITA: 'var(--green)', NON_LETTI: '#e5b567', ANOMALIE: '#e08a4b', VUOTA: 'var(--muted)', ERRORE: 'var(--danger)' };
 const TITOLO: Record<Stato, (e: Elaborazione) => string> = {
   IN_CORSO: () => 'In corso',
   RIUSCITA: () => 'Completata',
   NON_LETTI: () => 'Completata, con PDF non letti',
+  ANOMALIE: () => 'Completata, con anomalie da controllare',
   VUOTA: () => 'Nessun PDF rinominato',
   ERRORE: (e) => (e.interrotta ? 'Interrotta' : 'Completata, con errori')
 };
@@ -26,7 +28,7 @@ const hms = (t: number) => {
 };
 
 const EMPTY_FORM: JobForm = { input: '', output: '', esito: '', istat: '', anno: '', pacco: '' };
-const noProgress: Progress = { done: 0, total: 0, ok: 0, unread: 0, errors: 0, workers: [], cpu: 0, memoryUsedMb: 0, memoryTotalMb: 0, threads: 1, aborting: false };
+const noProgress: Progress = { done: 0, total: 0, ok: 0, unread: 0, anomalies: 0, errors: 0, workers: [], cpu: 0, memoryUsedMb: 0, memoryTotalMb: 0, threads: 1, aborting: false };
 
 type View = { kind: 'setup' } | { kind: 'running' } | { kind: 'summary'; e: Elaborazione };
 
@@ -100,7 +102,7 @@ export function App() {
   const items: SidebarItem[] = (state?.history ?? []).map((e) => ({
     id: String(e.iniziataIl),
     title: `${base(e.input)} · ${e.esito}`,
-    subtitle: e.finitaIl === 0 ? `${quando(e.iniziataIl)} · in corso` : `${quando(e.iniziataIl)} · ${e.rinominati} rinominati${e.nonLetti ? ` · ${e.nonLetti} non letti` : ''}${e.errori ? ` · ${e.errori} errori` : ''}`,
+    subtitle: e.finitaIl === 0 ? `${quando(e.iniziataIl)} · in corso` : `${quando(e.iniziataIl)} · ${e.rinominati} rinominati${e.nonLetti ? ` · ${e.nonLetti} non letti` : ''}${e.anomalie ? ` · ${e.anomalie} anomalie` : ''}${e.errori ? ` · ${e.errori} errori` : ''}`,
     dot: DOT[statoOf(e)]
   }));
   const activeId = view.kind === 'summary' ? String(view.e.iniziataIl) : view.kind === 'running' && running ? String(running.iniziataIl) : null;
@@ -120,6 +122,7 @@ export function App() {
         <div className="rp-reg-head">
           <span style={{ color: 'var(--green)' }}><b>{progress.ok}</b> rinominati</span>
           <span style={{ color: '#e5b567' }}><b>{progress.unread}</b> non letti</span>
+          <span style={{ color: '#e08a4b' }}><b>{progress.anomalies}</b> anomalie</span>
           <span style={{ color: 'var(--danger)' }}><b>{progress.errors}</b> errori</span>
           <span>CPU <b>{progress.cpu.toFixed(0)}%</b></span>
           <span>RAM <b>{(progress.memoryUsedMb / 1024).toFixed(1)}</b> / {(progress.memoryTotalMb / 1024).toFixed(1)} GB</span>
@@ -212,6 +215,7 @@ export function App() {
             </div>
             <div className="teo-muted">{progress.total ? `${progress.done} / ${progress.total} file${progress.aborting ? ' · interruzione in corso…' : ''}` : 'In preparazione…'}</div>
             <div><button className="teo-btn" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }} disabled={progress.aborting} onClick={abort}><IconPlayerStop size={15} /> Interrompi</button></div>
+            {progress.anomalies > 0 && <Anomalie output={running.output} conteggio={progress.anomalies} />}
             <pre className="rp-workers">{progress.workers.slice(0, 8).map((w) => `${w.name} → ${w.file}`).join('\n')}{progress.workers.length > 8 ? `\n… e altri ${progress.workers.length - 8}` : ''}</pre>
           </div>
         )}
@@ -223,6 +227,7 @@ export function App() {
             <div className="rp-kpis">
               <div className="rp-kpi ok"><b>{view.e.rinominati}</b><span>Rinominati</span></div>
               <div className="rp-kpi warn"><b>{view.e.nonLetti}</b><span>Non letti</span></div>
+              <div className="rp-kpi anom"><b>{view.e.anomalie ?? 0}</b><span>Anomalie</span></div>
               <div className="rp-kpi crit"><b>{view.e.errori}</b><span>Errori</span></div>
             </div>
             <div className="rp-grid2">
@@ -230,7 +235,8 @@ export function App() {
                 <div key={k} style={{ display: 'contents' }}><span className="teo-muted">{k}</span><span>{v}</span></div>
               ))}
             </div>
-            <div className="teo-muted">Nella cartella di output: LOG_OK.txt, LOG_DATAMATRIX_NON_LETTI.txt e LOG_ERRORI.txt, con il dettaglio di ogni PDF.</div>
+            <Anomalie output={view.e.output} conteggio={view.e.anomalie ?? 0} />
+            <div className="teo-muted">Nella cartella di output: LOG_OK.txt, LOG_DATAMATRIX_NON_LETTI.txt, LOG_ANOMALIE.txt (se ce ne sono) e LOG_ERRORI.txt, con il dettaglio di ogni PDF.</div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="teo-btn" onClick={() => invoke(CH.openFolder, view.e.output)}><IconFolderOpen size={14} /> Apri cartella di output</button>
               <button className="teo-btn" onClick={() => reuse(view.e)}><IconCopy size={14} /> Riusa questi dati</button>
